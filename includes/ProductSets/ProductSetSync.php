@@ -125,18 +125,21 @@ class ProductSetSync {
 	/**
 	 * Gets the WooCommerce product categories the sync mirrors.
 	 *
-	 * Polylang leaves term queries alone outside a language-aware request, but the queued sync
-	 * runs in an Action Scheduler async request, an admin-ajax loopback, where it narrows them to
-	 * the request's language; on a store with categories in several languages, or in none, that
-	 * dropped most of them. An empty 'lang' is Polylang's documented way to lift its filter, and
-	 * core ignores the argument, so every category is mirrored as the daily sync always has.
+	 * Polylang leaves term queries alone in WP-Cron, but the queued sync runs in an Action
+	 * Scheduler async request, an admin-ajax loopback that Polylang treats as a frontend request,
+	 * where it narrows them to the request's language: the storefront language cookie forwarded
+	 * from the request that dispatched it, else the default language. On a store with categories
+	 * in several languages, or in none, that dropped most of them. An empty 'lang' is Polylang's
+	 * documented way to lift its filter, and core ignores the argument, so every category is
+	 * mirrored as the daily sync always has.
 	 *
 	 * WPML narrows term queries to the current language in every context. The daily sync runs in
 	 * WP-Cron, where that is the default language, so WPML stores have always mirrored the default
-	 * language's categories. The async runner inherits the cookies of the admin request that
-	 * dispatched it, so there the current language is whatever that admin had selected in WPML's
-	 * language switcher. The query is pinned to the default language so every runner mirrors the
-	 * same categories the daily sync does. Mirroring every language on WPML is a separate change.
+	 * language's categories. The Action Scheduler runner forwards the cookies of the request that
+	 * dispatched it but no Referer, so WPML takes its language from the storefront language cookie:
+	 * the language that admin, or shopper, last browsed the storefront in. The query is pinned to
+	 * the default language so every runner mirrors the same categories the daily sync does.
+	 * Mirroring every language on WPML is a separate change.
 	 *
 	 * @since 3.7.7
 	 *

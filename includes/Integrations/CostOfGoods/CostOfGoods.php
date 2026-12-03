@@ -74,6 +74,28 @@ class CostOfGoods {
 		);
 	}
 
+	/**
+	 * Returns the keys of the supported COGS integrations that are available on this site.
+	 *
+	 * Used for telemetry, so failures are swallowed and reported as no providers.
+	 *
+	 * @return string[] e.g. [ 'WooC', 'WPFactory' ].
+	 */
+	public function get_available_integration_keys(): array {
+		$keys = array();
+		try {
+			foreach ( $this->supported_integrations as $integration => $class_name ) {
+				$class = 'WooCommerce\\Facebook\\Integrations\\CostOfGoods\\' . $class_name;
+				if ( ( new $class() )->is_available() ) {
+					$keys[] = $integration;
+				}
+			}
+		} catch ( \Throwable $e ) {
+			return array();
+		}
+		return $keys;
+	}
+
 	protected function get_cogs_providers() {
 		if ( ! $this->already_fetched ) {
 			$this->available_integrations = array();

@@ -200,18 +200,18 @@ class DebugToolsTest extends AbstractWPUnitTestWithOptionIsolationAndSafeFilteri
 	}
 
 	/**
-	 * Test clean_up_old_background_sync_options also invalidates cache transients.
+	 * Test clean_up_old_background_sync_options also invalidates the sync caches.
 	 */
 	public function test_clean_up_old_background_sync_options_invalidates_cache() {
-		// Set up cache transients that would be used by the background job handler
-		set_transient( 'wc_facebook_background_product_sync_queue_empty', 'not_empty', 0 );
+		// Set up the caches that would be used by the background job handler
+		add_option( 'wc_facebook_background_product_sync_queue_empty', 'not_empty|' . ( time() + HOUR_IN_SECONDS ), '', 'no' );
 		set_transient( 'wc_facebook_background_product_sync_sync_in_progress', 'has_jobs', 0 );
 
 		$debug_tools = new DebugTools();
 		$debug_tools->clean_up_old_background_sync_options();
 
-		// Verify cache transients were cleared
-		$queue_cache = get_transient( 'wc_facebook_background_product_sync_queue_empty' );
+		// Verify the caches were cleared
+		$queue_cache = get_option( 'wc_facebook_background_product_sync_queue_empty' );
 		$sync_cache  = get_transient( 'wc_facebook_background_product_sync_sync_in_progress' );
 
 		$this->assertFalse( $queue_cache, 'Queue empty cache should be invalidated' );

@@ -18,6 +18,7 @@ use WooCommerce\Facebook\Utilities\Heartbeat;
 use WooCommerce\Facebook\Framework\Logger;
 use WooCommerce\Facebook\Framework\LogHandlerBase;
 use WooCommerce\Facebook\Handlers\PluginRender;
+use WooCommerce\Facebook\Integrations\CostOfGoods\CostOfGoods;
 use WooCommerce\Facebook\Integrations\IntegrationRegistry;
 
 /**
@@ -111,6 +112,7 @@ class Update {
 					'language_override_enabled'            => get_option( \WC_Facebookcommerce_Integration::OPTION_LANGUAGE_OVERRIDE_FEED_GENERATION_ENABLED, 'no' ),
 					'language_feed_stats'                  => wp_json_encode( is_array( $language_feed_stats ) ? $language_feed_stats : [] ),
 					'is_collectionpage_reliably_available' => $this->is_collectionpage_reliably_available(),
+					'available_cogs_providers'             => wp_json_encode( ( new CostOfGoods() )->get_available_integration_keys() ),
 				],
 			);
 			$context  = [ LogHandlerBase::set_core_log_context( $context ) ];

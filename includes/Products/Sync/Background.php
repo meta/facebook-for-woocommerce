@@ -23,6 +23,9 @@ use WooCommerce\Facebook\Products\Sync;
  */
 class Background extends BackgroundJobHandler {
 
+	/** @var int maximum number of completed jobs deleted each time the queue empties */
+	const COMPLETED_JOBS_CLEANUP_BATCH_SIZE = 500;
+
 	/** @var string async request prefix */
 	protected $prefix = 'wc_facebook';
 
@@ -35,6 +38,9 @@ class Background extends BackgroundJobHandler {
 	/**
 	 * Processes a job.
 	 *
+	 * Product data is built as the catalog feed builds it in WP-Cron, whatever request the job runs in, so that the
+	 * feed and the real-time sync send Meta the same prices: see add_catalog_context_filters().
+	 *
 	 * @since 2.0.0
 	 *
 	 * @param \stdClass|object $job
@@ -43,6 +49,85 @@ class Background extends BackgroundJobHandler {
 	 * @return \stdClass $job
 	 */
 	public function process_job( $job, $items_per_batch = null ) {
+		$this->add_catalog_context_filters();
+
+		try {
+			return $this->process_job_in_catalog_context( $job, $items_per_batch );
+		} finally {
+			$this->remove_catalog_context_filters();
+		}
+	}
+
+	/**
+	 * Makes prices independent of the request the job runs in.
+	 *
+	 * The request is an admin-ajax loopback, where WooCommerce sets up a guest customer whose location may be
+	 * geolocated from the server's own IP address, and where WooCommerce Multilingual may pick a client currency the
+	 * same way. Neither exists in WP-Cron, where the catalog feed is generated, so prices are computed as there: tax
+	 * for the location WooCommerce uses when there is no customer, and the store currency's price format.
+	 *
+	 * @since 3.7.10
+	 */
+	private function add_catalog_context_filters() {
+		add_filter( 'woocommerce_get_tax_location', array( $this, 'filter_tax_location' ), 10, 3 );
+		add_filter( 'wcml_client_currency', array( $this, 'filter_client_currency' ) );
+	}
+
+	/**
+	 * Removes the filters added by add_catalog_context_filters().
+	 *
+	 * @since 3.7.10
+	 */
+	private function remove_catalog_context_filters() {
+		remove_filter( 'woocommerce_get_tax_location', array( $this, 'filter_tax_location' ), 10 );
+		remove_filter( 'wcml_client_currency', array( $this, 'filter_client_currency' ) );
+	}
+
+	/**
+	 * Uses the tax location WooCommerce uses when there is no customer, instead of the request's guest customer's.
+	 *
+	 * @internal
+	 *
+	 * @since 3.7.10
+	 *
+	 * @param array                  $location  tax location: country, state, postcode and city
+	 * @param string                 $tax_class tax class
+	 * @param \WC_Customer|null|bool $customer  customer the location was computed for
+	 * @return array
+	 */
+	public function filter_tax_location( $location, $tax_class, $customer ) {
+		// Only the request's own customer is replaced; WC_Tax::get_tax_location() ignores a false customer, so the
+		// call below computes the no-customer location and runs this filter again with a customer that is left alone.
+		if ( ! $customer instanceof \WC_Customer || WC()->customer !== $customer ) {
+			return $location;
+		}
+
+		return \WC_Tax::get_tax_location( $tax_class, false );
+	}
+
+	/**
+	 * Uses the store currency as WooCommerce Multilingual's client currency, instead of one picked for the request.
+	 *
+	 * @internal
+	 *
+	 * @since 3.7.10
+	 *
+	 * @param string $currency client currency
+	 * @return string
+	 */
+	public function filter_client_currency( $currency ) {
+		return function_exists( 'wcml_get_woocommerce_currency_option' ) ? wcml_get_woocommerce_currency_option() : $currency;
+	}
+
+	/**
+	 * Processes a job, with the catalog context filters added.
+	 *
+	 * @param \stdClass|object $job
+	 * @param int|null         $items_per_batch number of items to process in a single request (defaults to null for unlimited)
+	 * @throws \Exception When job data is incorrect.
+	 * @return \stdClass $job
+	 */
+	private function process_job_in_catalog_context( $job, $items_per_batch = null ) {
 		$profiling_logger = facebook_for_woocommerce()->get_profiling_logger();
 		$profiling_logger->start( 'background_product_sync__process_job' );
 
@@ -128,8 +213,6 @@ class Background extends BackgroundJobHandler {
 
 			++$processed;
 			++$job->progress;
-			// update job progress
-			$job = $this->update_job( $job );
 			// job limits reached
 			if ( ( $items_per_batch && $processed >= $items_per_batch ) || $this->time_exceeded() || $this->memory_exceeded() ) {
 				break;
@@ -141,13 +224,17 @@ class Background extends BackgroundJobHandler {
 			try {
 				$handles      = $this->send_item_updates( $requests );
 				$job->handles = ! isset( $job->handles ) || ! is_array( $job->handles ) ? $handles : array_merge( $job->handles, $handles );
-				$this->update_job( $job );
 			} catch ( ApiException $e ) {
 				/* translators: Placeholders: %1$s - <string  job ID, %2$s - <strong> error message */
 				$message = sprintf( __( 'There was an error trying sync products using the Catalog Batch API for job %1$s: %2$s', 'facebook-for-woocommerce' ), $job->id, $e->getMessage() );
 				facebook_for_woocommerce()->log( $message );
 			}
 		}
+
+		// Save progress once per batch, after the batch was sent: the items are only sent together at the end, so saving
+		// after each item rewrote the whole job once per item and, on a crash before sending, marked unsent items as done.
+		// Progress advances on an API error as before, so a batch Meta rejects is not retried forever.
+		$this->update_job( $job );
 	}
 
 	/**
@@ -246,6 +333,40 @@ class Background extends BackgroundJobHandler {
 		 * @param string $retailer prefixed product retailer ID
 		 */
 		return apply_filters( 'wc_facebook_sync_background_item_delete_request', $request, $prefixed_retailer_id );
+	}
+
+	/**
+	 * Completes a job and deletes it.
+	 *
+	 * Nothing reads completed sync jobs, and keeping one row per sync made every queue query scan an ever-growing
+	 * number of rows. The job_complete action still runs before the job is deleted.
+	 *
+	 * @since 3.7.10
+	 *
+	 * @param \stdClass|object|string $job Job instance or ID
+	 * @return \stdClass|object|false on failure
+	 */
+	public function complete_job( $job ) {
+		$job = parent::complete_job( $job );
+
+		if ( $job ) {
+			$this->delete_job( $job );
+		}
+
+		return $job;
+	}
+
+	/**
+	 * Handles job queue completion.
+	 *
+	 * Also deletes a batch of completed jobs left behind by versions that kept them.
+	 *
+	 * @since 3.7.10
+	 */
+	protected function complete() {
+		parent::complete();
+
+		$this->delete_jobs_by_status( 'completed', self::COMPLETED_JOBS_CLEANUP_BATCH_SIZE );
 	}
 
 	/**

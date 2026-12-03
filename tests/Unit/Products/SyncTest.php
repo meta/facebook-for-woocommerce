@@ -28,7 +28,7 @@ class SyncTest extends AbstractWPUnitTestWithOptionIsolationAndSafeFiltering {
 		parent::setUp();
 
 		// Clear any existing transients
-		delete_transient( 'wc_facebook_background_product_sync_queue_empty' );
+		delete_option( 'wc_facebook_background_product_sync_queue_empty' );
 		delete_transient( 'wc_facebook_background_product_sync_sync_in_progress' );
 	}
 
@@ -37,7 +37,7 @@ class SyncTest extends AbstractWPUnitTestWithOptionIsolationAndSafeFiltering {
 	 */
 	public function tearDown(): void {
 		// Clean up transients
-		delete_transient( 'wc_facebook_background_product_sync_queue_empty' );
+		delete_option( 'wc_facebook_background_product_sync_queue_empty' );
 		delete_transient( 'wc_facebook_background_product_sync_sync_in_progress' );
 
 		// Clean up any test jobs

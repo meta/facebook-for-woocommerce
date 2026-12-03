@@ -12,6 +12,8 @@
 
 namespace WooCommerce\Facebook\Framework\Utilities;
 
+use WooCommerce\Facebook\Integrations\WPML;
+
 defined( 'ABSPATH' ) || exit;
 
 /**
@@ -41,6 +43,12 @@ abstract class AsyncRequest {
 
 	/** @var array request data */
 	protected $data = [];
+
+	/** @var string query arg that carries the dispatch token */
+	const DISPATCH_TOKEN_QUERY_ARG = 'token';
+
+	/** @var int seconds a dispatch token stays valid; the loopback request normally arrives within a second */
+	const DISPATCH_TOKEN_TTL = 120;
 
 	/**
 	 * Initiate a new async request
@@ -100,74 +108,79 @@ abstract class AsyncRequest {
 		}
 
 		return array(
-			'action' => $this->identifier,
-			'nonce'  => $this->create_nonce(),
+			'action'                       => $this->identifier,
+			self::DISPATCH_TOKEN_QUERY_ARG => $this->create_dispatch_token(),
+			// Polylang treats admin-ajax requests as frontend ones, narrowing term and post queries to a language,
+			// unless they carry this argument. With it, Polylang handles the request as an admin one, which for a
+			// logged-out user means no language filter, as in WP-Cron. Ignored when Polylang is not active.
+			'pll_ajax_backend'             => 1,
 		);
 	}
 
 
 	/**
-	 * Creates the nonce that authenticates the async request.
+	 * Creates a short-lived signed token that authenticates an async request.
 	 *
-	 * The cookies of the current request are forwarded by get_request_args(), so the request is handled as the user
-	 * those cookies authenticate, or as a logged-out user (ID 0) when they authenticate nobody, as is the case during
-	 * WP-Cron and WP-CLI. WordPress nonces are bound to a user ID, so the nonce has to be created for that user rather
-	 * than for whichever user is current when dispatching: another plugin may have switched the current user during
-	 * the same cron run, and a nonce created for that user would make every dispatched request fail its nonce check.
+	 * The token is its expiry time and an HMAC of that time and this request's identifier, keyed with the site's
+	 * secret nonce salt from wp-config.php (or generated into the site's database when wp-config.php defines none),
+	 * so nothing has to be stored and the plugin's public source code is of no help forging one. Unlike a nonce, it is
+	 * not bound to a user or to cookies, and it expires within minutes instead of a day, so a token copied from an
+	 * access log is soon worthless. It can be replayed until it expires, which at most processes jobs that are already
+	 * queued, one process at a time.
 	 *
-	 * The current user is switched only when it differs from that user, and only while wp_create_nonce() runs.
-	 *
+	 * @since 3.7.10
 	 * @return string
 	 */
-	protected function create_nonce() {
-		$current_user_id = get_current_user_id();
-		$request_user_id = $this->get_request_user_id();
+	protected function create_dispatch_token() {
+		$expires = time() + self::DISPATCH_TOKEN_TTL;
 
-		if ( $request_user_id === $current_user_id ) {
-			return wp_create_nonce( $this->identifier );
-		}
-
-		try {
-			wp_set_current_user( $request_user_id );
-
-			return wp_create_nonce( $this->identifier );
-		} finally {
-			wp_set_current_user( $current_user_id );
-		}
+		return $expires . '-' . $this->sign_dispatch_token( $expires );
 	}
 
 
 	/**
-	 * Gets the ID of the user the async request is expected to be handled as.
+	 * Verifies the dispatch token of the current request.
 	 *
-	 * That is the user the current request's cookies authenticate, checked in the order WordPress checks them when it
-	 * handles the request: the auth cookie (secure_auth over HTTPS) first, then the logged-in cookie, or 0 when neither
-	 * is valid. A request dispatched from wp-admin forwards both, and the auth cookie wins even when the logged-in one
-	 * is missing or belongs to someone else.
-	 *
-	 * This matches the handling side only while get_request_args() forwards the current request's cookies, since
-	 * wp_create_nonce() also reads the nonce's session token from them: a subclass that forwards other cookies has
-	 * to override create_nonce() as well.
-	 *
-	 * admin-ajax.php still accepts an expired cookie for an hour, which a GET request here does not, so a request
-	 * dispatched from a frontend page in that hour fails its nonce check once and is dispatched again, without
-	 * cookies, by the cron healthcheck.
-	 *
-	 * @return int
+	 * @since 3.7.10
+	 * @return bool True if the request carries a valid, unexpired token
 	 */
-	protected function get_request_user_id() {
-		$user_id = wp_validate_auth_cookie();
+	protected function verify_dispatch_token() {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- The token is the request's authentication; its format is validated below.
+		$token = isset( $_REQUEST[ self::DISPATCH_TOKEN_QUERY_ARG ] ) ? wp_unslash( $_REQUEST[ self::DISPATCH_TOKEN_QUERY_ARG ] ) : '';
 
-		if ( ! $user_id ) {
-			$user_id = wp_validate_auth_cookie( '', 'logged_in' );
+		if ( ! is_string( $token ) || ! preg_match( '/^(\d{1,12})-([0-9a-f]{64})\z/', $token, $matches ) ) {
+			return false;
 		}
 
-		return $user_id ? (int) $user_id : 0;
+		$expires = (int) $matches[1];
+
+		if ( $expires < time() ) {
+			return false;
+		}
+
+		return hash_equals( $this->sign_dispatch_token( $expires ), $matches[2] );
+	}
+
+
+	/**
+	 * Signs a dispatch token's expiry time.
+	 *
+	 * @since 3.7.10
+	 * @param int $expires expiry timestamp
+	 * @return string hex-encoded HMAC-SHA256
+	 */
+	protected function sign_dispatch_token( $expires ) {
+		return hash_hmac( 'sha256', "async_request_dispatch|{$this->identifier}|{$expires}", wp_salt( 'nonce' ) );
 	}
 
 
 	/**
 	 * Get query URL
+	 *
+	 * With a domain or subdomain per language, WPML and Polylang point admin-ajax.php at the current language's
+	 * domain on storefront requests, and the async request would then build site URLs, such as product image URLs,
+	 * on that domain while running in the default language. The URL is therefore built in the default language, as
+	 * on a default-language storefront page. Nothing is switched without a multilingual plugin.
 	 *
 	 * @since 4.4.0
 	 * @return string
@@ -181,12 +194,22 @@ abstract class AsyncRequest {
 			return $this->query_url;
 		}
 
-		return admin_url( 'admin-ajax.php' );
+		return WPML::run_in_language(
+			apply_filters( 'wpml_default_language', null ),
+			static function () {
+				return admin_url( 'admin-ajax.php' );
+			}
+		);
 	}
 
 
 	/**
 	 * Get request args
+	 *
+	 * The dispatching request's cookies are not forwarded, so every async request runs as a logged-out user with no
+	 * session, whatever dispatched it: wp-admin, a storefront checkout, the REST API, WP-Cron or WP-CLI. Forwarding
+	 * them made the work depend on who triggered it, such as the WPML language an admin had selected or the tax
+	 * address of the shopper whose checkout changed the stock, and sent an admin's login cookies along.
 	 *
 	 * In 4.6.3 renamed from get_post_args to get_request_args
 	 *
@@ -206,7 +229,7 @@ abstract class AsyncRequest {
 			'timeout'   => 0.01,
 			'blocking'  => false,
 			'body'      => $this->data,
-			'cookies'   => $_COOKIE,
+			'cookies'   => array(),
 			'sslverify' => apply_filters( 'https_local_ssl_verify', false ),
 		);
 	}
@@ -215,12 +238,14 @@ abstract class AsyncRequest {
 	/**
 	 * Maybe handle
 	 *
-	 * Check for correct nonce and pass to handler.
+	 * Check for a valid dispatch token and pass to handler.
 	 *
 	 * @since 4.4.0
 	 */
 	public function maybe_handle() {
-		check_ajax_referer( $this->identifier, 'nonce' );
+		if ( ! $this->verify_dispatch_token() ) {
+			wp_die( -1, 403 );
+		}
 
 		$this->handle();
 

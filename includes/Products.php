@@ -375,10 +375,67 @@ class Products {
 	 */
 	public static function get_product_price( \WC_Product $product ) {
 		$facebook_price = $product->get_meta( WC_Facebook_Product::FB_PRODUCT_PRICE );
+		$price          = self::get_unconverted_product_price( $product );
+		$price          = (int) ( $price ? round( $price * 100 ) : 0 );
+		/**
+		 * Filters the product price used for Facebook sync.
+		 *
+		 * @since 2.0.0-dev.1
+		 *
+		 * @param int $price product price in cents
+		 * @param float $facebook_price user defined facebook price
+		 * @param \WC_Product $product product object
+		 */
+		return (int) apply_filters( 'wc_facebook_product_price', $price, (float) $facebook_price, $product );
+	}
+
+	/**
+	 * Determines whether the product has a price to send to Facebook.
+	 *
+	 * The price get_product_price() returns turns a missing price into 0, so a product with no price
+	 * would reach the catalog as free. This tells the two apart: a price of 0 that was entered
+	 * counts, an empty one does not. A price supplied through the wc_facebook_product_price filter
+	 * counts too, so stores that price their products that way keep syncing them.
+	 *
+	 * @since 3.7.10
+	 *
+	 * @param \WC_Product $product the product object
+	 * @return bool
+	 */
+	public static function product_has_price( \WC_Product $product ): bool {
+		$price = self::get_unconverted_product_price( $product );
+
+		if ( null !== $price && '' !== $price ) {
+			return true;
+		}
+
+		return 0 !== self::get_product_price( $product );
+	}
+
+	/**
+	 * Gets the product price used for Facebook sync, before it is converted to cents and filtered.
+	 *
+	 * The calculations below cannot tell a missing price from a price of 0 on their own:
+	 * wc_get_price_to_display() returns 0.0 when both the regular and the active price are empty,
+	 * and the composite, bundle and Mix and Match min-price methods may return 0 when nothing in
+	 * the product is priced. So a result of 0 also needs the active price to be empty before it is
+	 * reported as missing. WooCommerce does not sell a product with an empty active price
+	 * (WC_Product::is_purchasable()), while a product entered as free has an active price of '0'.
+	 *
+	 * @since 3.7.10
+	 *
+	 * @param \WC_Product $product the product object
+	 * @return float|int|string|null '' or null when the product has no price
+	 */
+	private static function get_unconverted_product_price( \WC_Product $product ) {
+		$facebook_price = $product->get_meta( WC_Facebook_Product::FB_PRODUCT_PRICE );
+
 		// use the user defined Facebook price if set
 		if ( is_numeric( $facebook_price ) ) {
-			$price = $facebook_price;
-		} elseif ( $product->is_type( 'composite' ) ) {
+			return $facebook_price;
+		}
+
+		if ( $product->is_type( 'composite' ) ) {
 
 			$price = $product->get_composite_price( 'min', true );
 
@@ -395,17 +452,12 @@ class Products {
 		} else {
 			$price = wc_get_price_to_display( $product, array( 'price' => $product->get_regular_price() ) );
 		}
-		$price = (int) ( $price ? round( $price * 100 ) : 0 );
-		/**
-		 * Filters the product price used for Facebook sync.
-		 *
-		 * @since 2.0.0-dev.1
-		 *
-		 * @param int $price product price in cents
-		 * @param float $facebook_price user defined facebook price
-		 * @param \WC_Product $product product object
-		 */
-		return (int) apply_filters( 'wc_facebook_product_price', $price, (float) $facebook_price, $product );
+
+		if ( empty( $price ) && '' === (string) $product->get_price() ) {
+			return '';
+		}
+
+		return $price;
 	}
 
 

@@ -388,7 +388,13 @@ class AdminMessageHandlerTest extends AbstractWPUnitTestWithOptionIsolationAndSa
 		$this->assertStringContainsString( 'Message with "quotes"', $output );
 		$this->assertStringContainsString( "Message with 'apostrophes'", $output );
 		$this->assertStringContainsString( 'Message with &amp; ampersand', $output ); // & becomes &amp;
-		$this->assertStringContainsString( 'Message with  symbols', $output ); // < and > are stripped
+		// A stray "<" and ">" never reach the page as they were typed. WordPress 7.2 and
+		// newer escape them, older versions strip them together with the text in between.
+		$this->assertStringNotContainsString( 'Message with < and > symbols', $output );
+		$this->assertTrue(
+			false !== strpos( $output, 'Message with &lt; and &gt; symbols' ) || false !== strpos( $output, 'Message with  symbols' ),
+			'The message with "<" and ">" should be printed with those characters escaped or stripped.'
+		);
 	}
 
 	/**

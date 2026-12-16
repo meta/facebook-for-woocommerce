@@ -298,12 +298,17 @@ test.afterAll(async ({}, workerInfo) => {
 test('PageView', async ({ page }, testInfo) => {
     const { testId, pixelCapture } = await TestSetup.init(page, 'PageView', testInfo);
 
+    // Exercise the first visit without a saved signal state.
+    await page.context().clearCookies({ name: 'wc_facebook_signals_state' });
     console.log(`   🌐 Navigating to homepage`);
     // Set up listener BEFORE triggering the action (prevents race condition)
     const eventPromise = pixelCapture.waitForEvent();
     await page.goto('/');
     await TestSetup.waitForPageReady(page);
     await eventPromise;
+
+    expect(await page.evaluate(() => window.FacebookSignals._config.held)).toBe(false);
+    expect(await getSignalState(page)).toEqual({ state: null, held: false });
 
     const validator = new EventValidator(testId);
     await validator.checkDebugLog();

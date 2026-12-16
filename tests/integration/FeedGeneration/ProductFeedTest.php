@@ -160,17 +160,23 @@ class ProductFeedTest extends IntegrationTestCase {
 		// Generate feed
 		$feed_data = $this->generate_facebook_feed( $incomplete_products );
 
-		// Should handle missing data gracefully by including all products
-		$this->assertEquals( 3, count( $feed_data ), 'Should include all products in feed' );
+		// A product without a name is still included, one without a price is not: it would reach
+		// the catalog with a price of 0.
+		$this->assertEquals( 2, count( $feed_data ), 'Should include every product except the one without price' );
+		$this->assertNotContains(
+			$incomplete_products[1]->get_id(),
+			array_column( $feed_data, 'id' ),
+			'The product without price should not be in the feed'
+		);
 
 		// Verify that all products have the basic structure, even with missing data
 		foreach ( $feed_data as $product_data ) {
 			$this->assertNotEmpty( $product_data['id'], 'Product ID should never be empty' );
 			$this->assertArrayHasKey( 'title', $product_data, 'Should have title field' );
 			$this->assertArrayHasKey( 'price', $product_data, 'Should have price field' );
-			
-			// Note: title and price might be empty for products with missing data
-			// but the fields should exist in the feed structure
+
+			// Note: the title might be empty for products with missing data
+			// but the field should exist in the feed structure
 		}
 		
 		// Find and verify the complete product

@@ -301,12 +301,92 @@ class ProductValidatorTest extends IntegrationTestCase {
 		$product = $this->create_simple_product([
 			'name' => 'Product Without Price',
 			'regular_price' => '',
+			'sale_price' => '',
 			'status' => 'publish',
 			'catalog_visibility' => 'visible'
 		]);
 
-		// Products without price should still be validated (price validation is separate)
-		$this->assertProductShouldSync( $product, 'Products without price should pass basic validation' );
+		// Without the check, the product would reach the catalog with a price of 0.
+		$this->assertProductShouldNotSync( $product, 'Products without price should not be synced' );
+	}
+
+	/**
+	 * Test the validator gives the merchant the reason a product without price is not synced
+	 */
+	public function test_product_without_price_reports_the_reason(): void {
+		$product = $this->create_simple_product([
+			'regular_price' => '',
+			'sale_price' => '',
+		]);
+
+		$this->expectException( \WooCommerce\Facebook\ProductSync\ProductExcludedException::class );
+		$this->expectExceptionMessage( 'does not have a price' );
+
+		facebook_for_woocommerce()->get_product_sync_validator( $product )->validate();
+	}
+
+	/**
+	 * Test product sync with a price of 0, which is a price
+	 */
+	public function test_product_sync_with_zero_price(): void {
+		$product = $this->create_simple_product([
+			'regular_price' => '0',
+			'sale_price' => '',
+		]);
+
+		$this->assertProductShouldSync( $product, 'Free products have a price and should be synced' );
+	}
+
+	/**
+	 * Test a product without a WooCommerce price but with a Facebook price is synced
+	 */
+	public function test_product_sync_with_facebook_price_only(): void {
+		$product = $this->create_simple_product([
+			'regular_price' => '',
+			'sale_price' => '',
+		]);
+		$product->update_meta_data( \WC_Facebook_Product::FB_PRODUCT_PRICE, '12.50' );
+		$product->save();
+
+		$this->assertProductShouldSync( $product, 'A Facebook price should be enough to sync the product' );
+	}
+
+	/**
+	 * Test a variation without price is not synced, while its priced siblings and its parent are
+	 */
+	public function test_variation_sync_with_no_price(): void {
+		$variable_product = $this->create_variable_product(
+			[],
+			[
+				[ 'price' => '' ],
+			]
+		);
+
+		// The variation above is added after the parent was loaded, so reload it with fresh children.
+		wc_delete_product_transients( $variable_product->get_id() );
+		$variable_product = wc_get_product( $variable_product->get_id() );
+
+		$unpriced_variation = null;
+		$priced_variations  = [];
+		foreach ( $variable_product->get_children() as $variation_id ) {
+			$variation = wc_get_product( $variation_id );
+			if ( '' === $variation->get_regular_price() ) {
+				$unpriced_variation = $variation;
+			} else {
+				$priced_variations[] = $variation;
+			}
+		}
+
+		$this->assertNotNull( $unpriced_variation );
+		$this->assertNotEmpty( $priced_variations );
+
+		$this->assertProductShouldNotSync( $unpriced_variation, 'Variations without price should not be synced' );
+		foreach ( $priced_variations as $variation ) {
+			$this->assertProductShouldSync( $variation, 'Priced variations should still be synced' );
+		}
+
+		// The parent carries no price of its own; failing it would also block its priced variations.
+		$this->assertProductShouldSync( wc_get_product( $variable_product->get_id() ), 'The variable product should not be held back by its unpriced variation' );
 	}
 
 	/**

@@ -2,8 +2,8 @@
 Contributors: facebook
 Tags: meta, facebook, whatsapp, conversions api, catalog sync
 Requires at least: 5.6
-Tested up to: 7.1
-Stable tag: 3.7.9
+Tested up to: 7.2
+Stable tag: 3.7.10
 Requires PHP: 7.4
 MySQL: 5.6 or greater
 License: GPLv2 or later
@@ -48,29 +48,20 @@ When that happens, the site still recovers on the next request, but the disable 
 
 == Changelog ==
 
-= 3.7.9 - 2026-11-16 =
-* Update - Remove unused /fb-checkout endpoint; Meta checkout calls WooCommerce's /checkout-link (WC 10.0+) by @jczhuoMeta in #4082
-* Dev - Use a real order in the WCPOS checkout-screen contract test by @pinahar in #4095
-* Dev - Load Param Builder Client JS from unversioned CDN URLs (#4094) by @pinahar in #4094
-* Fix - Respect signal hold during admin AJAX requests by @vahidkay-meta in #4097
-* Fix - Ignore array-shaped attribution cookies instead of crashing the request by @ukilla in #4105
-* Fix - Fix shipping profiles feed header written with the wrong delimiter (#4109) by @rafael-curran in #4109
-* Fix - Fix crash guard input crashes and redesign the shutdown handler by @ukilla in #4102
-* Fix - Keep net_revenue out of browser Pixel Purchase events by @vahidkay-meta in #4113
-* Fix - Keep saved exclusions visible on the Product sync tab in any language by @ukilla in #4084
-* Fix - Fix background sync nonce user context by @ukilla in #4087
-* Breaking - Remove the Product sync tab and retire sync exclusions by @vahidkay-meta in #4118
-* Dev - Download E2E WordPress dependencies once and share them with all shards by @vahidkay-meta in #4089
-* Dev - Consolidate open Dependabot dependency bumps by @vahidkay-meta in #4114
-* Update - Move Graph API calls from v21.0 to v23.0 by @vahidkay-meta in #4052
-* Tweak - Fix PHP unit test CI on MySQL 8.4 and remove the Value Optimization rollout switch by @vahidkay-meta in #4127
-* Fix - Fix add to cart fragment replay by @ukilla in #4081
-* Fix - Stop logging WhatsApp order events on stores that never connected WA by @ukilla in #4080
-* Dev - Add E2E and Integration Tests status badges to README by @vahidkay-meta in #4128
-* Fix - Stop reporting PageView on 404 responses by @vahidkay-meta in #4057
-* Fix - Fix withdrawal during release by @ukilla in #4100
-* Fix - Fix subscription renewal contents by @ukilla in #4078
-* Fix - Send the real page URL as event_source_url when home_url() has a path by @ukilla in #4085
+= 3.7.10 - 2026-12-07 =
+* Add - Set up checkout and publish the shop after the Commerce Partner Integration install completes by @jczhuoMeta in #4090
+* Tweak - Remove unused /me, page and permissions API wrappers by @jczhuoMeta in #4092
+* Fix - Stop failed Commerce Partner Integration calls from breaking the daily sync and feed uploads by @jczhuoMeta in #4070
+* Fix - Back off on the Catalog account rate limit (80009) during product set sync by @hooansi in #4146
+* Fix - Cover every language in the full sync, product resets and translation feeds on Polylang stores by @ukilla in #4135
+* Fix - Sync default language products when the WPML code or Polylang slug differs from the locale by @ukilla in #4136
+* Fix - Fix category save resync simple products by @bojanaivovic in #4132
+* Fix - Fix missing PageView events on cached pages by @bojanaivovic in #4139
+* Fix -  Fix sync mode not saving when a product is updated by @bojanaivovic in #4134
+* Fix - Fix unpublished Polylang translations in language override feeds by @ukilla in #4131
+* Dev - Fix flaky E2E failures around Publish, partial re-runs and dependency downloads by @ukilla in #4145
+* Fix - Stop concurrent background sync workers from sending duplicate product batches by @vahidkay-meta in #4152
+* Fix - Fix _fbp cookie domain on subdirectory WordPress setups by @iodic in #4148
 
 [See changelog for all versions](https://raw.githubusercontent.com/facebook/facebook-for-woocommerce/refs/heads/main/changelog.txt).
 

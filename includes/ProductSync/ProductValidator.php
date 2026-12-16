@@ -122,6 +122,7 @@ class ProductValidator {
 		$this->validate_product_status();
 		$this->validate_product_visibility();
 		$this->validate_product_language();
+		$this->validate_product_price();
 	}
 
 	/**
@@ -258,6 +259,30 @@ class ProductValidator {
 
 		if ( ! $visible ) {
 			throw new ProductExcludedException( esc_html__( 'This product cannot be synced to Facebook because it is hidden from your store catalog.', 'facebook-for-woocommerce' ) );
+		}
+	}
+
+	/**
+	 * Check whether the product has a price to send to Facebook.
+	 *
+	 * Products::get_product_price() turns a missing price into 0, so a product or variation with no
+	 * price would show up in the catalog as free.
+	 *
+	 * A variable product is left alone: the catalog items are its variations, each validated on its
+	 * own, and failing the parent here would also stop its priced variations from syncing.
+	 *
+	 * @since 3.7.10
+	 *
+	 * @throws ProductExcludedException If the product has no price.
+	 */
+	protected function validate_product_price() {
+		// WC_Product_Variable also covers types built on it, such as variable subscriptions.
+		if ( $this->product instanceof \WC_Product_Variable ) {
+			return;
+		}
+
+		if ( ! Products::product_has_price( $this->product ) ) {
+			throw new ProductExcludedException( esc_html__( 'This product cannot be synced to Facebook because it does not have a price.', 'facebook-for-woocommerce' ) );
 		}
 	}
 

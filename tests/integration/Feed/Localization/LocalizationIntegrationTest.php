@@ -659,6 +659,69 @@ class LocalizationIntegrationTest extends IntegrationTestCase {
 	}
 
 	/**
+	 * A variation that is not synced has no row in a language's translation feed.
+	 *
+	 * The feed checked the original variable product and then wrote a row for each of its
+	 * variations, unchecked. A variation without a price is left out of the catalog while its
+	 * parent stays in, so its row named an item the catalog does not have, and Meta fails such a
+	 * row with "ID Doesn't Exist" on every upload of the feed.
+	 */
+	public function test_polylang_translation_feed_leaves_out_variations_that_are_not_synced() {
+		if ( ! function_exists( 'PLL' ) || ! function_exists( 'pll_set_post_language' ) ) {
+			$this->markTestSkipped( 'Polylang is not active for this test run' );
+		}
+
+		$integration = IntegrationRegistry::get_active_localization_integration();
+		if ( ! $integration || 'Polylang' !== $integration->get_plugin_name() ) {
+			$this->markTestSkipped( 'Polylang is not the active localization integration in this test run' );
+		}
+
+		if ( ! PLL()->model->get_language( 'es' ) || ! PLL()->model->get_language( 'en' ) ) {
+			$this->markTestSkipped( 'Polylang has no English and Spanish languages in this test run' );
+		}
+
+		$variable_product = $this->create_variable_product();
+		$variation_ids    = array_map( 'intval', $variable_product->get_children() );
+		$this->assertGreaterThan( 1, count( $variation_ids ) );
+
+		pll_set_post_language( $variable_product->get_id(), 'en' );
+
+		$without_price = wc_get_product( $variation_ids[0] );
+		$without_price->set_regular_price( '' );
+		$without_price->set_sale_price( '' );
+		$without_price->set_price( '' );
+		$without_price->save();
+
+		$this->assertNotNull(
+			$integration->create_product_translation(
+				$variable_product->get_id(),
+				'es_ES',
+				[
+					'name'              => 'Producto traducido',
+					'description'       => 'Una descripción traducida.',
+					'short_description' => 'Traducido.',
+				]
+			)
+		);
+
+		$validator = static function ( int $product_id ): bool {
+			return facebook_for_woocommerce()->get_product_sync_validator( wc_get_product( $product_id ) )->passes_all_checks();
+		};
+		$this->assertTrue( $validator( $variable_product->get_id() ), 'The variable product itself is synced.' );
+		$this->assertFalse( $validator( $variation_ids[0] ), 'The variation without a price is not synced.' );
+
+		$csv     = ( new \WooCommerce\Facebook\Feed\Localization\LanguageFeedData() )->get_language_csv_data( 'es_ES', -1, 0 );
+		$row_ids = array_map( 'strval', array_column( $csv['data'], 'id' ) );
+
+		$this->assertNotContains( \WC_Facebookcommerce_Utils::get_fb_retailer_id( wc_get_product( $variation_ids[0] ) ), $row_ids, 'The variation without a price has no translation row.' );
+
+		foreach ( array_slice( $variation_ids, 1 ) as $variation_id ) {
+			$this->assertTrue( $validator( $variation_id ), "Variation {$variation_id} is synced." );
+			$this->assertContains( \WC_Facebookcommerce_Utils::get_fb_retailer_id( wc_get_product( $variation_id ) ), $row_ids, "Variation {$variation_id} has a translation row." );
+		}
+	}
+
+	/**
 	 * Attaches Polylang's language taxonomy to variations, as Polylang does at startup on a store
 	 * where variations are translated. The pll_get_post_types filter is added too late for that here.
 	 *

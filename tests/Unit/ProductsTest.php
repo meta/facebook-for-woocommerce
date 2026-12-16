@@ -346,6 +346,175 @@ class ProductsTest extends AbstractWPUnitTestWithOptionIsolationAndSafeFiltering
 	}
 
 	/**
+	 * Test product_has_price is true for a product with a regular price.
+	 *
+	 * @covers \WooCommerce\Facebook\Products::product_has_price
+	 */
+	public function test_product_has_price_with_regular_price(): void {
+		$this->assertTrue( Products::product_has_price( $this->simple_product ) );
+	}
+
+	/**
+	 * Test product_has_price is false for a product without a price, which get_product_price
+	 * would otherwise send as 0.
+	 *
+	 * @covers \WooCommerce\Facebook\Products::product_has_price
+	 */
+	public function test_product_has_price_without_price(): void {
+		$product = new \WC_Product_Simple();
+		$product->set_name( 'Unpriced Product' );
+		$product->set_status( 'publish' );
+		$product->save();
+
+		$this->assertFalse( Products::product_has_price( $product ) );
+		$this->assertSame( 0, Products::get_product_price( $product ) );
+
+		$product->delete( true );
+	}
+
+	/**
+	 * Test product_has_price is false for a product with only a sale price, which WooCommerce
+	 * does not sell either.
+	 *
+	 * @covers \WooCommerce\Facebook\Products::product_has_price
+	 */
+	public function test_product_has_price_with_only_sale_price(): void {
+		$product = new \WC_Product_Simple();
+		$product->set_name( 'Sale Price Only Product' );
+		$product->set_sale_price( '8.00' );
+		$product->set_status( 'publish' );
+		$product->save();
+
+		$this->assertFalse( Products::product_has_price( $product ) );
+
+		$product->delete( true );
+	}
+
+	/**
+	 * Test product_has_price is true for a product priced at 0: a free product has a price.
+	 *
+	 * @covers \WooCommerce\Facebook\Products::product_has_price
+	 */
+	public function test_product_has_price_with_zero_price(): void {
+		$product = new \WC_Product_Simple();
+		$product->set_name( 'Free Product' );
+		$product->set_regular_price( '0' );
+		$product->set_status( 'publish' );
+		$product->save();
+
+		$this->assertTrue( Products::product_has_price( $product ) );
+
+		$product->delete( true );
+	}
+
+	/**
+	 * Cases for product types priced by an extension: the price its min-price method returns, the
+	 * product's active price, and whether the product has a price.
+	 *
+	 * @return array
+	 */
+	public function provider_extension_priced_products(): array {
+		$cases = array();
+		foreach ( array( 'composite', 'bundle', 'mix-and-match' ) as $type ) {
+			$cases[ "{$type}: nothing priced" ]                        = array( $type, 0.0, '', false );
+			$cases[ "{$type}: no price returned" ]                     = array( $type, '', '', false );
+			$cases[ "{$type}: entered as free" ]                       = array( $type, 0.0, '0', true );
+			$cases[ "{$type}: priced by its items, no base price" ]    = array( $type, 25.0, '', true );
+			$cases[ "{$type}: priced" ]                                = array( $type, 25.0, '25', true );
+		}
+
+		return $cases;
+	}
+
+	/**
+	 * Test product_has_price for composite, bundle and Mix and Match products, whose price comes
+	 * from the extension rather than from the regular price.
+	 *
+	 * @dataProvider provider_extension_priced_products
+	 * @covers \WooCommerce\Facebook\Products::product_has_price
+	 *
+	 * @param string       $type         product type
+	 * @param float|string $min_price    price the extension's min-price method returns
+	 * @param string       $active_price the product's active price
+	 * @param bool         $expected     whether the product has a price
+	 */
+	public function test_product_has_price_for_extension_priced_products( string $type, $min_price, string $active_price, bool $expected ): void {
+		// Stands in for the extension's product class, which is not installed in the test environment.
+		$product = new class() extends \WC_Product_Simple {
+			/** @var string */
+			public $extension_type = '';
+
+			/** @var float|string */
+			public $min_price = '';
+
+			public function get_type() {
+				return $this->extension_type;
+			}
+
+			public function get_composite_price( $min_or_max = 'min', $display = false ) {
+				return $this->min_price;
+			}
+
+			public function get_bundle_price( $min_or_max = 'min', $display = false ) {
+				return $this->min_price;
+			}
+
+			public function get_container_price( $min_or_max = 'min', $display = false ) {
+				return $this->min_price;
+			}
+		};
+
+		$product->extension_type = $type;
+		$product->min_price      = $min_price;
+		$product->set_price( $active_price );
+
+		$this->assertSame( $expected, Products::product_has_price( $product ) );
+	}
+
+	/**
+	 * Test product_has_price is true for a product without a WooCommerce price but with a
+	 * Facebook price.
+	 *
+	 * @covers \WooCommerce\Facebook\Products::product_has_price
+	 */
+	public function test_product_has_price_with_facebook_price_only(): void {
+		$product = new \WC_Product_Simple();
+		$product->set_name( 'Facebook Priced Product' );
+		$product->set_status( 'publish' );
+		$product->update_meta_data( \WC_Facebook_Product::FB_PRODUCT_PRICE, '12.50' );
+		$product->save();
+
+		$this->assertTrue( Products::product_has_price( $product ) );
+		$this->assertSame( 1250, Products::get_product_price( $product ) );
+
+		$product->delete( true );
+	}
+
+	/**
+	 * Test product_has_price is true for a product without a WooCommerce price whose price is
+	 * supplied through the wc_facebook_product_price filter.
+	 *
+	 * @covers \WooCommerce\Facebook\Products::product_has_price
+	 */
+	public function test_product_has_price_with_filtered_price(): void {
+		$product = new \WC_Product_Simple();
+		$product->set_name( 'Filter Priced Product' );
+		$product->set_status( 'publish' );
+		$product->save();
+
+		$this->add_filter_with_safe_teardown(
+			'wc_facebook_product_price',
+			static function () {
+				return 999;
+			}
+		);
+
+		$this->assertTrue( Products::product_has_price( $product ) );
+
+		$product->delete( true );
+	}
+
+	/**
 	 * Test get_product_gender returns unisex by default.
 	 *
 	 * @covers \WooCommerce\Facebook\Products::get_product_gender

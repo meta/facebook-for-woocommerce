@@ -1,5 +1,20 @@
 *** Meta for WooCommerce Changelog ***
 
+= 3.7.10 - 2026-12-07 =
+* Add - Set up checkout and publish the shop after the Commerce Partner Integration install completes by @jczhuoMeta in #4090
+* Tweak - Remove unused /me, page and permissions API wrappers by @jczhuoMeta in #4092
+* Fix - Stop failed Commerce Partner Integration calls from breaking the daily sync and feed uploads by @jczhuoMeta in #4070
+* Fix - Back off on the Catalog account rate limit (80009) during product set sync by @hooansi in #4146
+* Fix - Cover every language in the full sync, product resets and translation feeds on Polylang stores by @ukilla in #4135
+* Fix - Sync default language products when the WPML code or Polylang slug differs from the locale by @ukilla in #4136
+* Fix - Fix category save resync simple products by @bojanaivovic in #4132
+* Fix - Fix missing PageView events on cached pages by @bojanaivovic in #4139
+* Fix -  Fix sync mode not saving when a product is updated by @bojanaivovic in #4134
+* Fix - Fix unpublished Polylang translations in language override feeds by @ukilla in #4131
+* Dev - Fix flaky E2E failures around Publish, partial re-runs and dependency downloads by @ukilla in #4145
+* Fix - Stop concurrent background sync workers from sending duplicate product batches by @vahidkay-meta in #4152
+* Fix - Fix _fbp cookie domain on subdirectory WordPress setups by @iodic in #4148
+
 = 3.7.9 - 2026-11-16 =
 * Update - Remove unused /fb-checkout endpoint; Meta checkout calls WooCommerce's /checkout-link (WC 10.0+) by @jczhuoMeta in #4082
 * Dev - Use a real order in the WCPOS checkout-screen contract test by @pinahar in #4095

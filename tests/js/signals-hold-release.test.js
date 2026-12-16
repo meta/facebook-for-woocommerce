@@ -163,6 +163,68 @@ describe('Signals hold/release browser runtime', function () {
         clearStateCookie();
     });
 
+    describe('delayed pixel base snippet', function () {
+        // Run the shipped loader the way a script blocker does when unblocking
+        // its inline script. fbq queues each command until the SDK loads.
+        function runBaseSnippet() {
+            const php = fs.readFileSync(path.join(ROOT, 'facebook-commerce-pixel-event.php'), 'utf8');
+            const loader = php.match(/(!function\(f,b,e,v,[\s\S]*?)<\/script>/)[1];
+            new Function(loader)();
+            return window.fbq.queue.map((args) => Array.from(args));
+        }
+
+        beforeEach(function () {
+            delete global.fbq;
+            document.head.appendChild(document.createElement('script'));
+        });
+
+        afterEach(function () {
+            delete window._fbq;
+            document.head.innerHTML = '';
+        });
+
+        it('initializes once and drains events in order on a page where signals are active', function () {
+            const signals = bootPage('active');
+            signals.trackEvent('PageView', {}, null, 'track', 'page-id');
+            signals.trackEvent('ViewContent', { content_ids: ['1'] }, null, 'track', 'product-id');
+
+            const calls = runBaseSnippet();
+            expect(calls).toEqual([
+                ['consent', 'grant'],
+                ['init', '123', {}, { agent: 'test-agent' }],
+                ['track', 'PageView', {}, { eventID: 'page-id' }],
+                ['track', 'ViewContent', { content_ids: ['1'] }, { eventID: 'product-id' }],
+            ]);
+            expect(signals._pendingPixelEvents).toHaveLength(0);
+            expect(runBaseSnippet().filter(([method]) => method === 'init')).toHaveLength(1);
+        });
+
+        it('respects a withdrawal while the base snippet is delayed', function () {
+            const signals = bootPage('active');
+            signals.trackEvent('PageView');
+            signals.hold();
+            expect(runBaseSnippet()).toEqual([['consent', 'revoke']]);
+            expect(signals._pixelInitialized).toBe(false);
+        });
+
+        it('can finish releasing held events before the base snippet runs', async function () {
+            const signals = bootPage('held');
+            signals.trackEvent('ViewContent', {}, null, 'track', 'product-id');
+            setStateCookie('active');
+            const released = signals.release();
+            const request = releaseRequests()[0];
+            const id = JSON.parse(request.body).events[0].event_id;
+            request.respond(200, { success: true, data: { sent_count: 1 } });
+            await released;
+
+            expect(runBaseSnippet()).toEqual([
+                ['consent', 'grant'],
+                ['init', '123', {}, { agent: 'test-agent' }],
+                ['track', 'ViewContent', {}, { eventID: id }],
+            ]);
+        });
+    });
+
     describe('FacebookSignals.release()', function () {
         it('grants consent and replays the queue after an uninterrupted round-trip', async function () {
             const signals = bootPage('held');

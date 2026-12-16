@@ -315,6 +315,13 @@ class LanguageFeedData {
 						continue; // Skip invalid variations
 					}
 
+					// The check above was on the variable product. A variation can be left out of the
+					// catalog on its own, for one without a price, and Meta fails a row whose ID
+					// the catalog does not have. This is the check the product feed makes per row.
+					if ( function_exists( 'facebook_for_woocommerce' ) && ! facebook_for_woocommerce()->get_product_sync_validator( $variation )->passes_all_checks() ) {
+						continue;
+					}
+
 					// Get product ID based on content ID migration rollout switch
 					$variation_id = $this->get_product_id( $variation );
 

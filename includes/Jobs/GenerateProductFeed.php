@@ -25,6 +25,15 @@ class GenerateProductFeed extends AbstractChainedJob {
 	use LoggingTrait;
 
 	/**
+	 * Value of 'lang' that asks get_products_in_every_language() to lift the language restriction.
+	 *
+	 * @since 3.7.10
+	 *
+	 * @var string
+	 */
+	private const EVERY_LANGUAGE = 'wc-facebook-feed-every-language';
+
+	/**
 	 * Called before starting the job.
 	 */
 	protected function handle_start() {
@@ -106,30 +115,17 @@ class GenerateProductFeed extends AbstractChainedJob {
 			'limit'   => $this->get_batch_size(),
 		);
 
-		// Add language parameter to prevent Polylang/WPML from filtering by current language context
-		$integration              = \WooCommerce\Facebook\Integrations\IntegrationRegistry::get_active_localization_integration();
-		$is_language_feed_enabled = facebook_for_woocommerce()->get_integration()->is_language_override_feed_generation_enabled();
-
-		if ( $integration && $is_language_feed_enabled ) {
-			/*
-			 * When localization plugin is active AND language override feeds are enabled,
-			 * only retrieve default language products. Polylang takes 'lang' as a language
-			 * slug, so pass the plugin's own identifier. It resolves a locale such as 'en_US'
-			 * only on front-end requests, which Action Scheduler's async runner is; in WP-Cron
-			 * the default locale matched no language and the batch came back empty.
-			 * WPML ignores the argument and narrows the query to its current language.
-			 */
-			$default_language = $integration->get_default_language_identifier();
-			if ( $default_language ) {
-				$query_args['lang'] = $default_language;
-			}
-		} else {
-			// When no localization plugin is active OR language override feeds are disabled,
-			// retrieve all products
-			$query_args['lang'] = 'all';
-		}
-
-		$products     = wc_get_products( $query_args );
+		/*
+		 * Read the batch in every language and leave the choice of language to the product
+		 * validator, which write_products_feed_to_temp_file() runs for each row, as the legacy
+		 * generator and the background sync do. With language override feeds on, this query
+		 * asked for the default language instead, and Polylang then returns only the products
+		 * that carry that language themselves. That left out the products without a language
+		 * and, on a store without Polylang for WooCommerce, every variation, since a variation
+		 * has no language of its own and takes its parent's. Meta deletes the feed's items that
+		 * are missing from the file.
+		 */
+		$products     = $this->get_products_in_every_language( $query_args );
 		$feed_handler = new \WC_Facebook_Product_Feed();
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
 		$temp_feed_file = fopen( $feed_handler->get_temp_file_path(), 'a' );
@@ -139,6 +135,75 @@ class GenerateProductFeed extends AbstractChainedJob {
 			fclose( $temp_feed_file );
 		}
 		facebook_for_woocommerce()->get_tracker()->increment_batch_generation_time( microtime( true ) - $start_time );
+	}
+
+	/**
+	 * Runs wc_get_products() with Polylang's language restriction lifted.
+	 *
+	 * An empty 'lang' is Polylang's documented way to lift its filter, and core ignores the
+	 * argument. WooCommerce drops empty arguments before it builds its query, so the argument
+	 * is added to the query WooCommerce built. The value 'all', used here before, is only taken
+	 * out by Polylang where it filters the query by the request's language: in the admin, in
+	 * WP-Cron, and on the front end once the language is known. Anywhere else it was read as a
+	 * language slug and matched no product. WPML ignores the argument and narrows the query to
+	 * its current language.
+	 *
+	 * Only this query is changed. WooCommerce fires callbacks while it runs, and a product
+	 * query an extension starts from one of them passes through the same filter. So the request
+	 * travels in 'lang' itself, as a value no language has, and the filter empties 'lang' only
+	 * where it still holds that value. A query with a language of its own keeps it, also when
+	 * the extension built it from a copy of the feed query's arguments, which WooCommerce hands
+	 * to those callbacks.
+	 *
+	 * A filter on the query may hand back any iterable in place of the array. A lazy one, such
+	 * as a generator, runs its own query only when it is read, so it is read here, while the
+	 * filter is still in place: read later, by the feed writer, a query that reuses the feed
+	 * query's arguments would reach Polylang with the placeholder in 'lang' and find nothing.
+	 * Anything that cannot be iterated stops the job. Passing it on as an empty batch would let
+	 * the job finish and replace the feed with a file those products are missing from.
+	 *
+	 * @since 3.7.10
+	 *
+	 * @param array $query_args The wc_get_products() arguments.
+	 * @return \WC_Product[]
+	 * @throws Exception If the query result is not a list of products.
+	 */
+	private function get_products_in_every_language( array $query_args ): array {
+		$query_args['lang'] = self::EVERY_LANGUAGE;
+
+		$lift_language_restriction = static function ( $wp_query_args ) {
+			if ( is_array( $wp_query_args ) && isset( $wp_query_args['lang'] ) && self::EVERY_LANGUAGE === $wp_query_args['lang'] ) {
+				$wp_query_args['lang'] = '';
+			}
+
+			return $wp_query_args;
+		};
+
+		// Runs last, so it judges 'lang' as the other filters on the query left it.
+		add_filter( 'woocommerce_product_data_store_cpt_get_products_query', $lift_language_restriction, PHP_INT_MAX );
+		try {
+			$products = wc_get_products( $query_args );
+
+			if ( $products instanceof \Traversable ) {
+				// Without the keys: the parts of a generator can each start counting from 0.
+				$products = iterator_to_array( $products, false );
+			}
+		} finally {
+			remove_filter( 'woocommerce_product_data_store_cpt_get_products_query', $lift_language_restriction, PHP_INT_MAX );
+		}
+
+		if ( ! is_array( $products ) ) {
+			throw new Exception(
+				esc_html(
+					sprintf(
+						'The product query of the feed generation job returned %s instead of a list of products.',
+						is_object( $products ) ? get_class( $products ) : gettype( $products )
+					)
+				)
+			);
+		}
+
+		return $products;
 	}
 
 	/**

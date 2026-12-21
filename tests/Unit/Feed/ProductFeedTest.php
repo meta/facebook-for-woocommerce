@@ -486,6 +486,21 @@ class ProductFeedTest extends AbstractWPUnitTestWithOptionIsolationAndSafeFilter
 	}
 
 	/**
+	 * @covers \WC_Facebook_Product_Feed::format_price_for_feed
+	 */
+	public function test_feed_price_separates_amount_from_currency(): void {
+		$formatter = new \ReflectionMethod( WC_Facebook_Product_Feed::class, 'format_price_for_feed' );
+		if ( PHP_VERSION_ID < 80100 ) {
+			$formatter->setAccessible( true );
+		}
+
+		$this->assertSame( '12500 ARS', $formatter->invoke( null, 1250000, 'ARS' ) );
+		$this->assertSame( '19.99 USD', $formatter->invoke( null, 1999, 'USD' ) );
+		$this->assertSame( '0 EUR', $formatter->invoke( null, 0, 'EUR' ) );
+		$this->assertSame( '12.34', $formatter->invoke( null, 1234, '' ) );
+	}
+
+	/**
 	 * Test get_product_feed_header_row returns expected columns.
 	 *
 	 * @covers \WC_Facebook_Product_Feed::get_product_feed_header_row

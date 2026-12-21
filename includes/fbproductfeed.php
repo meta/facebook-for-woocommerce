@@ -648,7 +648,8 @@ class WC_Facebook_Product_Feed {
 	}
 
 	private static function format_price_for_feed( $value, $currency ) {
-		return (string) ( round( $value / (float) 100, 2 ) ) . $currency;
+		$amount = (string) round( $value / (float) 100, 2 );
+		return '' === $currency ? $amount : $amount . ' ' . $currency;
 	}
 
 	private static function format_variant_for_feed(
